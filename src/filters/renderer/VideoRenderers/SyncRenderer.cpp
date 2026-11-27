@@ -50,6 +50,7 @@
 #include "Utils.h"
 #include "Variables.h"
 #include "HLGInput.h"
+#include "HLGToSDR.h"
 
 #if (0)     // Set to 1 to activate SyncRenderer traces
 #define TRACE_SR   TRACE
@@ -71,6 +72,7 @@ extern bool LoadResource(UINT resid, CStringA& str, LPCTSTR restype);
 
 CBaseAP::CBaseAP(HWND hWnd, bool bFullscreen, HRESULT& hr, CString& _Error)
     : CSubPicAllocatorPresenterImpl(hWnd, hr, &_Error)
+    , m_nRenderState(Shutdown)
     , m_hDWMAPI(nullptr)
     , m_pDwmIsCompositionEnabled(nullptr)
     , m_pDwmEnableComposition(nullptr)
@@ -455,6 +457,7 @@ HRESULT CBaseAP::CreateDXDevice(CString& _Error)
         if (hr == D3DERR_DEVICELOST || hr == D3DERR_DEVICEREMOVED || hr == D3DERR_DEVICEHUNG || hr == D3DERR_OUTOFVIDEOMEMORY) {
             m_pD3DDevEx.Release();
             m_pD3DDev.Release();
+            /*
             m_pD3DEx.Release();
             m_pD3D.Release();
             Direct3DCreate9Ex(D3D_SDK_VERSION, &m_pD3DEx);
@@ -463,7 +466,8 @@ HRESULT CBaseAP::CreateDXDevice(CString& _Error)
             } else {
                 return E_UNEXPECTED;
             }
-        } else if (FAILED(hr)) {
+            */
+        } else if (hr == S_PRESENT_MODE_CHANGED || FAILED(hr)) {
             m_pD3DDevEx.Release();
             m_pD3DDev.Release();
         }
@@ -2518,12 +2522,25 @@ STDMETHODIMP CBaseAP::SetPixelShader(LPCSTR pSrcData, LPCSTR pTarget)
     return SetPixelShader2(pSrcData, pTarget, false);
 }
 
+bool CBaseAP::InputPinIsHLGNow()
+{
+    CComPtr<IPin> pPin;
+    CMediaType    mt;
+    if (SUCCEEDED(m_pOuterEVR->FindPin(L"EVR Input0", &pPin)) && SUCCEEDED(pPin->ConnectionMediaType(&mt))) {
+        if (mt.formattype == FORMAT_VideoInfo2 || mt.formattype == FORMAT_MPEG2_VIDEO) {
+            VIDEOINFOHEADER2& vih2 = *(VIDEOINFOHEADER2*)mt.pbFormat;
+            if (vih2.dwControlFlags & AMCONTROL_COLORINFO_PRESENT) {
+                DXVA2_ExtendedFormat exfmt;
+                exfmt.value = vih2.dwControlFlags;
+                return exfmt.VideoTransferFunction == TRANSFER_FUNCTION_HLG;
+            }
+        }
+    }
+    return false;
+}
+
 bool CBaseAP::HLGToSDRActive()
 {
-    if (m_bHLGPinCheck) {
-        m_bHLGPinCheck = false;
-        m_bHLGInput = InputPinIsHLG(m_pOuterEVR);
-    }
     if (!m_bHLGInput || !GetRenderersSettings().m_AdvRendSets.bHLGToSDR
             || m_caps.PixelShaderVersion < D3DPS_VERSION(3, 0)) {
         return false;
@@ -2591,7 +2608,6 @@ CSyncAP::CSyncAP(HWND hWnd, bool bFullscreen, HRESULT& hr, CString& _Error)
     , m_bPrerolled(false)
     , m_hRenderThread(nullptr)
     , m_hMixerThread(nullptr)
-    , m_nRenderState(Shutdown)
     , m_bStepping(false)
     , m_nCurrentGroupId(0)
     , m_nResetToken(0)
@@ -3058,6 +3074,9 @@ STDMETHODIMP CSyncAP::ProcessMessage(MFVP_MESSAGE_TYPE eMessage, ULONG_PTR ulPar
             break;
 
         case MFVP_MESSAGE_INVALIDATEMEDIATYPE:
+            // Read the input pin here, where the EVR already holds its filter lock. The render
+            // thread must not: it would wait for that lock while the loop below waits for it.
+            m_bHLGInputPin = InputPinIsHLGNow();
             m_bPendingRenegotiate = true;
             while (m_bPendingRenegotiate) {
                 Sleep(1);
@@ -3131,8 +3150,7 @@ HRESULT CSyncAP::CreateOptimalOutputType(IMFMediaType* pMixerProposedType, IMFMe
     }
 
     // HLG input: converted to SDR from the very first frame (see HLGToSDR.h).
-    m_bHLGInput = MixerTypeIsHLG(pMixerInputType);
-    m_bHLGPinCheck = !m_bHLGInput;
+    m_bHLGInput = MixerTypeIsHLG(pMixerInputType) || m_bHLGInputPin;
 
     pOptimalMediaType->SetUINT32(MF_MT_PAN_SCAN_ENABLED, 0);
 
