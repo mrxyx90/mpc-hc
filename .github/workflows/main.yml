@@ -48,7 +48,7 @@ permissions:
 jobs:
   build:
     name: Build (${{ inputs.platform || 'x64' }} ${{ inputs.configuration || 'Release' }})
-    runs-on: windows-latest
+    runs-on: windows-2022
 
     steps:
       - name: Checkout repository
@@ -103,12 +103,26 @@ jobs:
             throw "Visual Studio installation not found"
           }
 
-          $atlmfcHeaders = Get-ChildItem -Path (Join-Path $vsPath "VC\Tools\MSVC") -Filter "afx.h" -Recurse -ErrorAction SilentlyContinue
-          if (!$atlmfcHeaders) {
+          # Ensure ATL/MFC headers and libraries are installed for the MSVC toolset.
+          $msvcRoot = Join-Path $vsPath "VC\Tools\MSVC"
+          $atlHeaders = Get-ChildItem -Path $msvcRoot -Filter "atlbase.h" -Recurse -ErrorAction SilentlyContinue
+          $mfcHeaders = Get-ChildItem -Path $msvcRoot -Filter "afx.h" -Recurse -ErrorAction SilentlyContinue
+
+          if (!$atlHeaders -or !$mfcHeaders) {
             Write-Host "Installing Visual Studio C++ ATL/MFC components into $vsPath..."
-            & $vsSetup modify --installPath "$vsPath" --add Microsoft.VisualStudio.Component.VC.ATL --add Microsoft.VisualStudio.Component.VC.ATLMFC --quiet --norestart --wait
+            & $vsSetup modify --installPath "$vsPath" `
+              --add Microsoft.VisualStudio.Component.VC.Tools.x86.x64 `
+              --add Microsoft.VisualStudio.Component.VC.ATL `
+              --add Microsoft.VisualStudio.Component.VC.ATLMFC `
+              --quiet --norestart --wait
             if ($LASTEXITCODE -ne 0) {
               throw "Visual Studio component installation failed with exit code $LASTEXITCODE"
+            }
+
+            $atlHeaders = Get-ChildItem -Path $msvcRoot -Filter "atlbase.h" -Recurse -ErrorAction SilentlyContinue
+            $mfcHeaders = Get-ChildItem -Path $msvcRoot -Filter "afx.h" -Recurse -ErrorAction SilentlyContinue
+            if (!$atlHeaders -or !$mfcHeaders) {
+              throw "ATL/MFC headers are still missing after Visual Studio component installation."
             }
           }
           Write-Host "Using Visual Studio: $vsPath"
