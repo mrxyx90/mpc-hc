@@ -1,0 +1,496 @@
+name: Build MPC-HC
+
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: 'Target platform to build'
+        required: false
+        default: 'x64'
+        type: choice
+        options:
+          - x64
+          - x86
+          - Both
+      configuration:
+        description: 'Build configuration'
+        required: false
+        default: 'Release'
+        type: choice
+        options:
+          - Release
+          - Debug
+      installer:
+        description: 'Also build Inno Setup installer (Release only)'
+        required: false
+        default: true
+        type: boolean
+      pdb:
+        description: 'Upload PDB debug symbols artifact'
+        required: false
+        default: false
+        type: boolean
+  push:
+    branches:
+      - develop
+      - master
+      - main
+      - 'arena/**'
+  pull_request:
+    branches:
+      - develop
+      - master
+      - main
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build (${{ inputs.platform || 'x64' }} ${{ inputs.configuration || 'Release' }})
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Fetch tags for version stamping
+        shell: pwsh
+        run: |
+          git fetch --tags --unshallow 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            git fetch --tags 2>$null
+          }
+          if (Test-Path "src/thirdparty/LAVFilters/src/.git") {
+            git -C "src/thirdparty/LAVFilters/src" fetch --tags --unshallow 2>$null
+            if ($LASTEXITCODE -ne 0) {
+              git -C "src/thirdparty/LAVFilters/src" fetch --tags 2>$null
+            }
+          }
+          exit 0
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Python dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip polib
+
+      - name: Setup Visual Studio, NASM, and build environment
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $installerDir = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer"
+          $vswhere = Join-Path $installerDir "vswhere.exe"
+          $vsSetup = Join-Path $installerDir "setup.exe"
+
+          if (!(Test-Path -LiteralPath $vswhere)) {
+            throw "vswhere.exe not found at $vswhere"
+          }
+
+          # Check if Visual Studio already has MSBuild, x86/x64 tools, and ATL/MFC installed
+          $vsPath = & $vswhere -latest -requires Microsoft.Component.MSBuild Microsoft.VisualStudio.Component.VC.ATLMFC Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vsPath) {
+            $vsPath = & $vswhere -latest -products * -property installationPath
+          }
+          if (!$vsPath) {
+            throw "Visual Studio installation not found"
+          }
+
+          $atlmfcHeaders = Get-ChildItem -Path (Join-Path $vsPath "VC\Tools\MSVC") -Filter "afx.h" -Recurse -ErrorAction SilentlyContinue
+          if (!$atlmfcHeaders) {
+            Write-Host "Installing Visual Studio C++ ATL/MFC components into $vsPath..."
+            & $vsSetup modify --installPath "$vsPath" --add Microsoft.VisualStudio.Component.VC.ATL --add Microsoft.VisualStudio.Component.VC.ATLMFC --quiet --norestart --wait
+            if ($LASTEXITCODE -ne 0) {
+              throw "Visual Studio component installation failed with exit code $LASTEXITCODE"
+            }
+          }
+          Write-Host "Using Visual Studio: $vsPath"
+
+          # Ensure NASM is installed and on PATH
+          $nasmCmd = Get-Command nasm.exe -ErrorAction SilentlyContinue
+          if (!$nasmCmd) {
+            Write-Host "Installing NASM..."
+            choco install nasm --no-progress -y
+            $nasmPaths = @(
+              "C:\Program Files\NASM",
+              "C:\Program Files (x86)\NASM",
+              "C:\ProgramData\chocolatey\bin"
+            )
+            foreach ($p in $nasmPaths) {
+              if (Test-Path (Join-Path $p "nasm.exe")) {
+                Add-Content -Path $env:GITHUB_PATH -Value $p
+                $env:PATH = "$p;$env:PATH"
+                break
+              }
+            }
+          }
+          nasm -v
+
+          # Ensure Inno Setup >= 6.3.2 is installed (required by distrib\mpc-hc_setup.iss)
+          $isccPaths = @(
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            "${env:ProgramFiles}\Inno Setup 6\ISCC.exe",
+            "${env:LOCALAPPDATA}\Programs\Inno Setup 6\ISCC.exe"
+          )
+          $iscc = $isccPaths | Where-Object { Test-Path $_ } | Select-Object -First 1
+          $needInnoUpgrade = $true
+          if ($iscc) {
+            $innoVer = [version](Get-Item $iscc).VersionInfo.FileVersion
+            Write-Host "Found Inno Setup version: $innoVer at $iscc"
+            if ($innoVer -ge [version]"6.3.2.0") {
+              $needInnoUpgrade = $false
+            }
+          }
+          if ($needInnoUpgrade) {
+            Write-Host "Installing/upgrading Inno Setup (6.3.2+ required)..."
+            choco upgrade innosetup --no-progress -y
+            $iscc = $isccPaths | Where-Object { Test-Path $_ } | Select-Object -First 1
+            if (!$iscc) {
+              $isccCmd = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+              if ($isccCmd) { $iscc = $isccCmd.Source }
+            }
+          }
+          if ($iscc) {
+            Write-Host "Using Inno Setup compiler: $iscc"
+          } else {
+            Write-Warning "ISCC.exe not found in standard locations"
+          }
+
+          # Detect latest installed Windows 10/11 SDK version
+          $sdkIncludeRoot = Join-Path ${env:ProgramFiles(x86)} "Windows Kits\10\Include"
+          $sdkVer = Get-ChildItem -Path $sdkIncludeRoot -Directory -ErrorAction SilentlyContinue |
+            Where-Object { Test-Path (Join-Path $_.FullName "um\Windows.h") } |
+            Sort-Object { [version]$_.Name } -Descending |
+            Select-Object -First 1 -ExpandProperty Name
+
+          if (!$sdkVer) {
+            throw "No Windows 10/11 SDK found under $sdkIncludeRoot"
+          }
+          Write-Host "Using Windows SDK: $sdkVer"
+
+          # Detect Python directory
+          $pythonExe = (Get-Command python.exe).Source
+          $pythonDir = Split-Path -Parent $pythonExe
+          Write-Host "Using Python directory: $pythonDir"
+
+          # Write build.user.bat for MPC-HC build scripts
+          $buildUserBat = @(
+            "@ECHO OFF",
+            "SET `"MPCHC_VS_PATH=$vsPath`"",
+            "SET `"MPCHC_WINSDK_VER=$sdkVer`"",
+            "SET `"MPCHC_PYTHON=$pythonDir`"",
+            "SET `"MPCHC_LAV_TOOLCHAIN=MSVC`""
+          )
+          if ($iscc) {
+            $buildUserBat += "SET `"InnoSetupPath=$iscc`""
+          }
+          Set-Content -Path "build.user.bat" -Value ($buildUserBat -join "`r`n") -Encoding ASCII
+          Get-Content "build.user.bat"
+
+      - name: Prepare DirectX redistributable DLLs, MPC Video Renderer, and MediaInfo
+        shell: pwsh
+        run: |
+          $platform = "${{ inputs.platform || 'x64' }}"
+          $dirs = @()
+          if ($platform -in @("x64", "Both")) {
+            $dirs += @{ Arch = "x64"; MediaInfoArch = "x64"; Src = "distrib\x64"; Dst = "bin\mpc-hc_x64" }
+          }
+          if ($platform -in @("x86", "Both")) {
+            $dirs += @{ Arch = "x86"; MediaInfoArch = "i386"; Src = "distrib\x86"; Dst = "bin\mpc-hc_x86" }
+          }
+
+          $headers = @{ "User-Agent" = "MPC-HC-CI" }
+          if ($env:GITHUB_TOKEN) {
+            $headers["Authorization"] = "Bearer $env:GITHUB_TOKEN"
+          }
+
+          # Determine latest MediaInfoLib version from GitHub
+          $miVer = "25.04"
+          try {
+            $miRelease = Invoke-RestMethod -Uri "https://api.github.com/repos/MediaArea/MediaInfoLib/releases/latest" -Headers $headers
+            if ($miRelease.tag_name) {
+              $miVer = $miRelease.tag_name.TrimStart('v')
+            }
+          } catch {
+            Write-Warning "Could not query MediaArea/MediaInfoLib latest release, using fallback version $miVer"
+          }
+
+          foreach ($d in $dirs) {
+            New-Item -ItemType Directory -Force -Path $d.Dst | Out-Null
+            Copy-Item -Path (Join-Path $d.Src "D3DCompiler_47.dll") -Destination (Join-Path $d.Dst "d3dcompiler_47.dll") -Force
+            Copy-Item -Path (Join-Path $d.Src "D3DX9_43.dll") -Destination (Join-Path $d.Dst "d3dx9_43.dll") -Force
+
+            # Download MediaInfo.dll into distrib\<arch>\MediaInfo.dll and bin\mpc-hc_<arch>\MediaInfo.dll
+            $miDestDistrib = Join-Path $d.Src "MediaInfo.dll"
+            $miDestBin = Join-Path $d.Dst "MediaInfo.dll"
+            $miDownloaded = $false
+
+            try {
+              $miUrl = "https://mediaarea.net/download/binary/libmediainfo0/$miVer/MediaInfo_DLL_${miVer}_Windows_$($d.MediaInfoArch)_WithoutInstaller.zip"
+              Write-Host "Downloading MediaInfo ($miVer, $($d.Arch)) from $miUrl..."
+              $miZip = Join-Path $env:RUNNER_TEMP "MediaInfo_$($d.Arch).zip"
+              $miExtract = Join-Path $env:RUNNER_TEMP "MediaInfo_$($d.Arch)"
+              Invoke-WebRequest -Uri $miUrl -OutFile $miZip
+              Expand-Archive -Path $miZip -DestinationPath $miExtract -Force
+              $miDll = Get-ChildItem -Path $miExtract -Recurse -File -Filter "MediaInfo.dll" | Select-Object -First 1
+              if ($miDll) {
+                Copy-Item -Path $miDll.FullName -Destination $miDestDistrib -Force
+                Copy-Item -Path $miDll.FullName -Destination $miDestBin -Force
+                $miDownloaded = $true
+                Write-Host "Installed MediaInfo.dll ($($miDll.Length) bytes) to $miDestDistrib and $miDestBin"
+              }
+            } catch {
+              Write-Warning "Direct MediaArea download failed ($($_)); trying clsid2/mpc-hc release fallback..."
+            }
+
+            if (!$miDownloaded) {
+              try {
+                $mpchcRel = Invoke-RestMethod -Uri "https://api.github.com/repos/clsid2/mpc-hc/releases/latest" -Headers $headers
+                $mpchcAsset = $mpchcRel.assets | Where-Object { $_.name -match "\.$($d.Arch)\.zip$" } | Select-Object -First 1
+                if ($mpchcAsset) {
+                  $fallbackZip = Join-Path $env:RUNNER_TEMP $mpchcAsset.name
+                  $fallbackExtract = Join-Path $env:RUNNER_TEMP "mpchc_fallback_$($d.Arch)"
+                  Invoke-WebRequest -Uri $mpchcAsset.browser_download_url -OutFile $fallbackZip
+                  Expand-Archive -Path $fallbackZip -DestinationPath $fallbackExtract -Force
+                  $miDll = Get-ChildItem -Path $fallbackExtract -Recurse -File -Filter "MediaInfo.dll" | Select-Object -First 1
+                  if ($miDll) {
+                    Copy-Item -Path $miDll.FullName -Destination $miDestDistrib -Force
+                    Copy-Item -Path $miDll.FullName -Destination $miDestBin -Force
+                    Write-Host "Installed MediaInfo.dll from fallback ($($miDll.Length) bytes)"
+                  }
+                }
+              } catch {
+                Write-Warning "Failed to download MediaInfo.dll fallback: $_"
+              }
+            }
+          }
+
+          # Download latest MPC Video Renderer (MPCVR) into distrib\MPCVR
+          $mpcvrDir = Join-Path $env:GITHUB_WORKSPACE "distrib\MPCVR"
+          New-Item -ItemType Directory -Force -Path $mpcvrDir | Out-Null
+          try {
+            $release = Invoke-RestMethod -Uri "https://api.github.com/repos/Aleksoid1978/VideoRenderer/releases/latest" -Headers $headers
+            $asset = $release.assets | Where-Object { $_.name -match "^MpcVideoRenderer-.*\.zip$" -and $_.name -notmatch "Debug" } | Select-Object -First 1
+            if ($asset) {
+              Write-Host "Downloading $($asset.name)..."
+              $zipPath = Join-Path $env:RUNNER_TEMP $asset.name
+              Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $zipPath
+              Expand-Archive -Path $zipPath -DestinationPath $mpcvrDir -Force
+              Get-ChildItem -Path $mpcvrDir
+            }
+          } catch {
+            Write-Warning "Failed to download MPC Video Renderer: $_"
+          }
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build MPC-HC
+        shell: cmd
+        run: |
+          set "PLATFORM=${{ inputs.platform || 'x64' }}"
+          set "CONFIG=${{ inputs.configuration || 'Release' }}"
+          set "EXTRA_ARGS="
+          if /I "%CONFIG%" == "Release" (
+            if /I "${{ github.event_name != 'workflow_dispatch' || inputs.installer == true || inputs.installer == 'true' }}" == "True" (
+              set "EXTRA_ARGS=Installer"
+            )
+          )
+          call build.bat Build %PLATFORM% MPCHC %CONFIG% %EXTRA_ARGS% Silent Nocolors
+
+      - name: Show build error logs on failure
+        if: failure()
+        shell: pwsh
+        run: |
+          if (Test-Path "bin\logs") {
+            Get-ChildItem -Path "bin\logs" -Filter "*errors*.log" | ForEach-Object {
+              Write-Host "=== $($_.Name) ==="
+              Get-Content $_.FullName
+            }
+          }
+
+      - name: Stage build artifacts
+        shell: pwsh
+        run: |
+          $portableRoot = Join-Path $env:GITHUB_WORKSPACE "artifact\portable"
+          $installerRoot = Join-Path $env:GITHUB_WORKSPACE "artifact\installer"
+          $pdbRoot = Join-Path $env:GITHUB_WORKSPACE "artifact\pdb"
+          New-Item -ItemType Directory -Force -Path $portableRoot | Out-Null
+
+          # Stage clean portable app folder(s) without .pdb, .lib, .exp, .ipdb, .iobj
+          $outDirs = Get-ChildItem -Path "bin" -Directory -Filter "mpc-hc_*" -ErrorAction SilentlyContinue
+          foreach ($dir in $outDirs) {
+            $dest = if ($outDirs.Count -eq 1) { $portableRoot } else { Join-Path $portableRoot $dir.Name }
+            New-Item -ItemType Directory -Force -Path $dest | Out-Null
+
+            Get-ChildItem -Path $dir.FullName -Recurse -File | ForEach-Object {
+              $relPath = $_.FullName.Substring($dir.FullName.Length).TrimStart('\', '/')
+              if ($_.Extension -in @(".pdb", ".lib", ".exp", ".ipdb", ".iobj")) {
+                if ("${{ inputs.pdb }}" -eq "true") {
+                  $pdbDest = Join-Path $pdbRoot (Join-Path $dir.Name $relPath)
+                  New-Item -ItemType Directory -Force -Path (Split-Path -Parent $pdbDest) | Out-Null
+                  Copy-Item -Path $_.FullName -Destination $pdbDest -Force
+                }
+              } else {
+                $fileDest = Join-Path $dest $relPath
+                New-Item -ItemType Directory -Force -Path (Split-Path -Parent $fileDest) | Out-Null
+                Copy-Item -Path $_.FullName -Destination $fileDest -Force
+              }
+            }
+
+            # Copy MPCVR, MediaInfo.dll, Shaders, Shaders11, Toolbars, COPYING.txt, and Authors.txt into the portable folder
+            $isX64 = $dir.Name -match "x64"
+            $mpcvrAx = if ($isX64) { "distrib\MPCVR\MpcVideoRenderer64.ax" } else { "distrib\MPCVR\MpcVideoRenderer.ax" }
+            if (Test-Path $mpcvrAx) {
+              $mpcvrDest = Join-Path $dest "MPCVR"
+              New-Item -ItemType Directory -Force -Path $mpcvrDest | Out-Null
+              Copy-Item -Path $mpcvrAx -Destination $mpcvrDest -Force
+            }
+
+            $mediaInfoDll = if ($isX64) { "distrib\x64\MediaInfo.dll" } else { "distrib\x86\MediaInfo.dll" }
+            if (Test-Path $mediaInfoDll) {
+              Copy-Item -Path $mediaInfoDll -Destination (Join-Path $dest "MediaInfo.dll") -Force
+            }
+
+            $shaders9 = Join-Path $dest "Shaders"
+            $shaders11 = Join-Path $dest "Shaders11"
+            $toolbars = Join-Path $dest "Toolbars"
+            New-Item -ItemType Directory -Force -Path $shaders9 | Out-Null
+            New-Item -ItemType Directory -Force -Path $shaders11 | Out-Null
+            New-Item -ItemType Directory -Force -Path $toolbars | Out-Null
+            Copy-Item -Path "src\mpc-hc\res\shaders\dx9\*.hlsl" -Destination $shaders9 -Force
+            Copy-Item -Path "src\mpc-hc\res\shaders\dx11\*.hlsl" -Destination $shaders11 -Force
+            Copy-Item -Path "distrib\Toolbars\*" -Destination $toolbars -Recurse -Force
+            Copy-Item -Path "COPYING.txt" -Destination $dest -Force
+            Copy-Item -Path "docs\Authors.txt" -Destination $dest -Force
+          }
+
+          # Stage installer .exe separately if built
+          $installerSearchDirs = @("bin", "distrib\bin", "distrib") | Where-Object { Test-Path $_ }
+          $installers = @()
+          foreach ($sdir in $installerSearchDirs) {
+            $installers += Get-ChildItem -Path $sdir -File -Filter "MPC-HC*.exe" -ErrorAction SilentlyContinue
+          }
+          if ($installers) {
+            New-Item -ItemType Directory -Force -Path $installerRoot | Out-Null
+            foreach ($inst in $installers) {
+              Copy-Item -Path $inst.FullName -Destination $installerRoot -Force
+            }
+          }
+
+          Write-Host "=== Portable contents ==="
+          Get-ChildItem -Path $portableRoot -Recurse | Select-Object FullName, Length
+
+          if (Test-Path $installerRoot) {
+            Write-Host "=== Installer contents ==="
+            Get-ChildItem -Path $installerRoot -Recurse | Select-Object FullName, Length
+          }
+
+      - name: Create portable ZIP
+        if: ${{ github.event_name == 'workflow_dispatch' && (inputs.configuration || 'Release') == 'Release' }}
+        shell: pwsh
+        run: |
+          $platform = "${{ inputs.platform || 'x64' }}"
+          $portablePath = "artifact\portable"
+          if (!(Test-Path $portablePath) -or !(Get-ChildItem -Path $portablePath -Force)) {
+            throw "Portable build output was not found in $portablePath"
+          }
+
+          $zipPath = "artifact\MPC-HC-Portable-$platform.zip"
+          Compress-Archive -Path "$portablePath\*" -DestinationPath $zipPath -Force
+          Write-Host "Created portable package: $zipPath"
+
+      - name: Upload portable build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MPC-HC-${{ inputs.platform || 'x64' }}
+          path: artifact/portable/*
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload installer artifact
+        if: ${{ (inputs.configuration || 'Release') == 'Release' && (inputs.installer == '' || inputs.installer == true || inputs.installer == 'true') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: MPC-HC-${{ inputs.platform || 'x64' }}-Installer
+          path: artifact/installer/*.exe
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload PDB debug symbols
+        if: ${{ inputs.pdb == true || inputs.pdb == 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: MPC-HC-${{ inputs.platform || 'x64' }}-PDB
+          path: artifact/pdb/*
+          if-no-files-found: warn
+          retention-days: 7
+
+      # Publish only manually requested Release builds. The nightly tag is moved
+      # to this run's commit so the release always points at the latest source.
+      - name: Update nightly tag
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.configuration == 'Release' }}
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const ref = "tags/nightly";
+
+            try {
+              await github.rest.git.getRef({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                ref
+              });
+
+              await github.rest.git.updateRef({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                ref,
+                sha: context.sha,
+                force: true
+              });
+            } catch (error) {
+              if (error.status !== 404) throw error;
+
+              await github.rest.git.createRef({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                ref: "refs/tags/nightly",
+                sha: context.sha
+              });
+            }
+
+      - name: Publish MPC-HC Nightly GitHub Release
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.configuration == 'Release' }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: nightly
+          name: MPC-HC Nightly Build
+          target_commitish: ${{ github.sha }}
+          body: |
+            ## MPC-HC Nightly Build
+
+            Automated MPC-HC development build from the latest workflow run.
+
+            ### Downloads
+            - **Portable ZIP:** Extract the archive and run `mpc-hc.exe`.
+            - **Installer:** Run the setup executable, if included.
+
+            ### Build information
+            - Platform: ${{ inputs.platform }}
+            - Configuration: ${{ inputs.configuration }}
+            - Commit: ${{ github.sha }}
+
+            This is an automated development build and is marked as a prerelease.
+          prerelease: true
+          draft: false
+          make_latest: false
+          files: |
+            artifact/*.zip
+            artifact/installer/*.exe
