@@ -635,8 +635,6 @@ EXPORTS
     avutil_configuration
     avutil_license
     avutil_version
-avpriv_fopen_utf8
-avpriv_open
 ff_log2_tab
 ff_reverse
 ff_scalarproduct_float_c
