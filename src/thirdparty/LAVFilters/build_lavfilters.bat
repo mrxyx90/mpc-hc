@@ -213,6 +213,15 @@ IF /I "%TOOLCHAIN%" == "GCC" (
   )
 )
 
+REM libbluray's post-build event invokes bare "xcopy"; on this CI cmd.exe fails
+REM to resolve it (MSB3073 exit 9009) despite System32 being re-prepended above.
+REM Rewrite bare xcopy invocations in every LAV project file to the full path
+REM so those copy steps always resolve. Idempotent: after the first pass the
+REM command is preceded by a backslash, which the pattern does not match.
+FOR /R %%F IN (*.vcxproj) DO (
+  powershell -NoProfile -Command "(Get-Content -LiteralPath '%%F' -Raw) -replace '(^|[\s>])xcopy(?=\s)', '$1%SystemRoot%\System32\xcopy.exe' | Set-Content -LiteralPath '%%F' -NoNewline"
+)
+
 PUSHD src
 
 REM Build LAVFilters
