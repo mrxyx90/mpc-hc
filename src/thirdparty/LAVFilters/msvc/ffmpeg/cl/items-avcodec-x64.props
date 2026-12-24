@@ -913,7 +913,6 @@
     <Nasm Include="$(FFmpegSrc)libavcodec\x86\vc1dsp_inv_trans.asm"><ObjectFileName>$(IntDir)libavcodec\x86\vc1dsp_inv_trans.obj</ObjectFileName><ExtraInclude>$(FFmpegSrc)libavcodec\x86</ExtraInclude></Nasm>
     <Nasm Include="$(FFmpegSrc)libavcodec\x86\vc1dsp_loopfilter.asm"><ObjectFileName>$(IntDir)libavcodec\x86\vc1dsp_loopfilter.obj</ObjectFileName><ExtraInclude>$(FFmpegSrc)libavcodec\x86</ExtraInclude></Nasm>
     <Nasm Include="$(FFmpegSrc)libavcodec\x86\vc1dsp_mc.asm"><ObjectFileName>$(IntDir)libavcodec\x86\vc1dsp_mc.obj</ObjectFileName><ExtraInclude>$(FFmpegSrc)libavcodec\x86</ExtraInclude></Nasm>
-    <ClCompile Include="$(FFmpegSrc)libavcodec\x86\vc1dsp_mmx.c"><ObjectFileName>$(IntDir)libavcodec\x86\vc1dsp_mmx.obj</ObjectFileName></ClCompile>
     <Nasm Include="$(FFmpegSrc)libavcodec\x86\videodsp.asm"><ObjectFileName>$(IntDir)libavcodec\x86\videodsp.obj</ObjectFileName><ExtraInclude>$(FFmpegSrc)libavcodec\x86</ExtraInclude></Nasm>
     <ClCompile Include="$(FFmpegSrc)libavcodec\x86\videodsp_init.c"><ObjectFileName>$(IntDir)libavcodec\x86\videodsp_init.obj</ObjectFileName></ClCompile>
     <Nasm Include="$(FFmpegSrc)libavcodec\x86\vorbisdsp.asm"><ObjectFileName>$(IntDir)libavcodec\x86\vorbisdsp.obj</ObjectFileName><ExtraInclude>$(FFmpegSrc)libavcodec\x86</ExtraInclude></Nasm>
