@@ -195,3 +195,10 @@ EXPORTS
     ff_crop_tab
     ff_flac_is_extradata_valid
     ff_vc1_pixel_aspect
+avpriv_parser_full_picture
+ff_codec_close
+ff_h2645_packet_split
+ff_h2645_packet_uninit
+ff_jpegxl_collect_codestream_header
+ff_jpegxl_parse_codestream_header
+ff_lcevc_resolution_type
