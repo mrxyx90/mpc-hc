@@ -147,6 +147,11 @@ IF EXIST "C:\ProgramData\chocolatey\bin\nasm.exe" SET "PATH=C:\ProgramData\choco
 IF EXIST "C:\Program Files\NASM\nasm.exe" SET "PATH=C:\Program Files\NASM;%PATH%"
 IF EXIST "C:\Program Files (x86)\NASM\nasm.exe" SET "PATH=C:\Program Files (x86)\NASM;%PATH%"
 IF DEFINED MPCHC_NASM_DIR IF EXIST "%MPCHC_NASM_DIR%\nasm.exe" SET "PATH=%MPCHC_NASM_DIR%;%PATH%"
+REM Same 2047-character cmd search-limit issue: on a long CI PATH with the VS
+REM directories prepended, xcopy.exe can become unfindable for nested MSBuild
+REM post-build events (libbluray) which then fail with exit code 9009. Keep
+REM System32 at the front of PATH so xcopy always resolves.
+IF EXIST "%SystemRoot%\System32" SET "PATH=%SystemRoot%\System32;%PATH%"
 REM Hand the full nasm path to MSBuild (seen as $(MPCHC_NASM_EXE)); the LAV
 REM projects then invoke it directly instead of searching PATH from the node.
 IF NOT DEFINED MPCHC_NASM_EXE IF EXIST "%MPCHC_NASM_DIR%\nasm.exe" SET "MPCHC_NASM_EXE=%MPCHC_NASM_DIR%\nasm.exe"
