@@ -128,7 +128,11 @@ jobs:
           Write-Host "Using Visual Studio: $vsPath"
 
           # Ensure NASM is installed and on PATH
+          $nasmDir = $null
           $nasmCmd = Get-Command nasm.exe -ErrorAction SilentlyContinue
+          if ($nasmCmd) {
+            $nasmDir = Split-Path -Parent $nasmCmd.Source
+          }
           if (!$nasmCmd) {
             Write-Host "Installing NASM..."
             choco install nasm --no-progress -y
@@ -141,6 +145,7 @@ jobs:
               if (Test-Path (Join-Path $p "nasm.exe")) {
                 Add-Content -Path $env:GITHUB_PATH -Value $p
                 $env:PATH = "$p;$env:PATH"
+                $nasmDir = $p
                 if ($p -ne "C:\ProgramData\chocolatey\bin") {
                   # Also put a copy on the machine PATH (chocolatey\bin). The nested
                   # LAVFilters MSBuild may run in an environment that did not inherit
@@ -153,7 +158,9 @@ jobs:
             }
             $nasmCmd = Get-Command nasm.exe -ErrorAction SilentlyContinue
             if (!$nasmCmd) { throw "nasm.exe not available after installation" }
+            if (!$nasmDir) { $nasmDir = Split-Path -Parent $nasmCmd.Source }
           }
+          if ($nasmDir) { Write-Host "nasm.exe directory: $nasmDir" }
           nasm -v
 
           # Ensure Inno Setup >= 6.3.2 is installed (required by distrib\mpc-hc_setup.iss)
@@ -213,6 +220,9 @@ jobs:
           )
           if ($iscc) {
             $buildUserBat += "SET `"InnoSetupPath=$iscc`""
+          }
+          if ($nasmDir) {
+            $buildUserBat += "SET `"MPCHC_NASM_DIR=$nasmDir`""
           }
           Set-Content -Path "build.user.bat" -Value ($buildUserBat -join "`r`n") -Encoding ASCII
           Get-Content "build.user.bat"

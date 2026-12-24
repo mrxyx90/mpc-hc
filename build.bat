@@ -143,11 +143,14 @@ IF %ERRORLEVEL% NEQ 0 ENDLOCAL & EXIT /B
 IF /I "%PPLATFORM%" == "Win32" (SET ARCH=x86) ELSE (SET ARCH=amd64)
 CALL "%TOOLSET%" -no_logo -arch=%ARCH% -winsdk=%MPCHC_WINSDK_VER%
 IF %ERRORLEVEL% NEQ 0 GOTO MissingVar
-REM vsdevcmd can drop directories the caller added to PATH (in CI the runner-provided
-REM NASM directory went missing and ffmpeg's nasm step failed with exit code 9009).
-REM Re-add the standard NASM locations for everything built below.
+REM vsdevcmd prepends the VS directories to PATH; on a long CI PATH that pushes the
+REM caller's entries past cmd.exe's 2047-character command-search limit, so nasm.exe
+REM became unfindable and ffmpeg's nasm step failed with exit code 9009.
+REM Re-add the NASM locations at the front of PATH for everything built below.
+IF EXIST "C:\ProgramData\chocolatey\bin\nasm.exe" SET "PATH=C:\ProgramData\chocolatey\bin;%PATH%"
 IF EXIST "C:\Program Files\NASM\nasm.exe" SET "PATH=C:\Program Files\NASM;%PATH%"
 IF EXIST "C:\Program Files (x86)\NASM\nasm.exe" SET "PATH=C:\Program Files (x86)\NASM;%PATH%"
+IF DEFINED MPCHC_NASM_DIR IF EXIST "%MPCHC_NASM_DIR%\nasm.exe" SET "PATH=%MPCHC_NASM_DIR%;%PATH%"
 
 IF /I "%CONFIG%" == "Filters" (
   CALL :SubFilters %PPLATFORM%
