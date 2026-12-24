@@ -147,12 +147,15 @@ IF EXIST "C:\ProgramData\chocolatey\bin\nasm.exe" SET "PATH=C:\ProgramData\choco
 IF EXIST "C:\Program Files\NASM\nasm.exe" SET "PATH=C:\Program Files\NASM;%PATH%"
 IF EXIST "C:\Program Files (x86)\NASM\nasm.exe" SET "PATH=C:\Program Files (x86)\NASM;%PATH%"
 IF DEFINED MPCHC_NASM_DIR IF EXIST "%MPCHC_NASM_DIR%\nasm.exe" SET "PATH=%MPCHC_NASM_DIR%;%PATH%"
+REM Hand the full nasm path to MSBuild (seen as $(MPCHC_NASM_EXE)); the LAV
+REM projects then invoke it directly instead of searching PATH from the node.
+IF NOT DEFINED MPCHC_NASM_EXE IF EXIST "%MPCHC_NASM_DIR%\nasm.exe" SET "MPCHC_NASM_EXE=%MPCHC_NASM_DIR%\nasm.exe"
+IF NOT DEFINED MPCHC_NASM_EXE IF EXIST "C:\Program Files\NASM\nasm.exe" SET "MPCHC_NASM_EXE=C:\Program Files\NASM\nasm.exe"
+IF NOT DEFINED MPCHC_NASM_EXE IF EXIST "C:\ProgramData\chocolatey\bin\nasm.exe" SET "MPCHC_NASM_EXE=C:\ProgramData\chocolatey\bin\nasm.exe"
 ECHO [diag] where-after:
 where nasm.exe
 ECHO [diag] PATH-after=%PATH%
-REM Do not let the nested MSBuild connect to nodes spawned earlier with a
-REM different environment; fresh nodes inherit the PATH fixed above.
-SET "MSBUILDDISABLENODEREUSE=1"
+ECHO [diag] MPCHC_NASM_EXE=%MPCHC_NASM_EXE%
 
 SET START_TIME=%TIME%
 SET START_DATE=%DATE%

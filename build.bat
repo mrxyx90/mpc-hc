@@ -151,6 +151,9 @@ IF EXIST "C:\ProgramData\chocolatey\bin\nasm.exe" SET "PATH=C:\ProgramData\choco
 IF EXIST "C:\Program Files\NASM\nasm.exe" SET "PATH=C:\Program Files\NASM;%PATH%"
 IF EXIST "C:\Program Files (x86)\NASM\nasm.exe" SET "PATH=C:\Program Files (x86)\NASM;%PATH%"
 IF DEFINED MPCHC_NASM_DIR IF EXIST "%MPCHC_NASM_DIR%\nasm.exe" SET "PATH=%MPCHC_NASM_DIR%;%PATH%"
+IF NOT DEFINED MPCHC_NASM_EXE IF EXIST "%MPCHC_NASM_DIR%\nasm.exe" SET "MPCHC_NASM_EXE=%MPCHC_NASM_DIR%\nasm.exe"
+IF NOT DEFINED MPCHC_NASM_EXE IF EXIST "C:\Program Files\NASM\nasm.exe" SET "MPCHC_NASM_EXE=C:\Program Files\NASM\nasm.exe"
+IF NOT DEFINED MPCHC_NASM_EXE IF EXIST "C:\ProgramData\chocolatey\bin\nasm.exe" SET "MPCHC_NASM_EXE=C:\ProgramData\chocolatey\bin\nasm.exe"
 ECHO [diag-bb] PF=%ProgramFiles% ARCH=%PROCESSOR_ARCHITECTURE% WOW64=%PROCESSOR_ARCHITEW6432% NASMDIR=%MPCHC_NASM_DIR%
 IF EXIST "C:\ProgramData\chocolatey\bin\nasm.exe" (ECHO [diag-bb] CHOCO-NASM=YES) ELSE (ECHO [diag-bb] CHOCO-NASM=NO)
 IF EXIST "C:\Program Files\NASM\nasm.exe" (ECHO [diag-bb] PF-NASM=YES) ELSE (ECHO [diag-bb] PF-NASM=NO)
