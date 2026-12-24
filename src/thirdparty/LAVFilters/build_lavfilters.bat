@@ -132,6 +132,11 @@ IF %ERRORLEVEL% NEQ 0 EXIT /B
 
 IF /I "%ARCH%" == "x86" (SET TOOLSETARCH=x86) ELSE (SET TOOLSETARCH=amd64)
 CALL "%TOOLSET%" -no_logo -arch=%TOOLSETARCH%
+REM vsdevcmd can drop directories the caller added to PATH (in CI the runner-provided
+REM NASM directory went missing for the nested MSBuild below and ffmpeg's nasm step
+REM failed with exit code 9009). Re-add the standard NASM locations.
+IF EXIST "C:\Program Files\NASM\nasm.exe" SET "PATH=C:\Program Files\NASM;%PATH%"
+IF EXIST "C:\Program Files (x86)\NASM\nasm.exe" SET "PATH=C:\Program Files (x86)\NASM;%PATH%"
 
 SET START_TIME=%TIME%
 SET START_DATE=%DATE%

@@ -141,9 +141,18 @@ jobs:
               if (Test-Path (Join-Path $p "nasm.exe")) {
                 Add-Content -Path $env:GITHUB_PATH -Value $p
                 $env:PATH = "$p;$env:PATH"
+                if ($p -ne "C:\ProgramData\chocolatey\bin") {
+                  # Also put a copy on the machine PATH (chocolatey\bin). The nested
+                  # LAVFilters MSBuild may run in an environment that did not inherit
+                  # the GITHUB_PATH addition, and ffmpeg's nasm step then fails with
+                  # exit code 9009 ('nasm' is not recognized).
+                  Copy-Item -Path (Join-Path $p "nasm.exe") -Destination "C:\ProgramData\chocolatey\bin\nasm.exe" -Force
+                }
                 break
               }
             }
+            $nasmCmd = Get-Command nasm.exe -ErrorAction SilentlyContinue
+            if (!$nasmCmd) { throw "nasm.exe not available after installation" }
           }
           nasm -v
 
