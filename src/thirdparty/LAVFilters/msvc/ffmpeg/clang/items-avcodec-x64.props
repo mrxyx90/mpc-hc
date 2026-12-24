@@ -26,6 +26,7 @@
     <ClCompile Include="$(FFmpegSrc)libavcodec\aacpsdsp_fixed.c"><ObjectFileName>$(IntDir)libavcodec\aacpsdsp_fixed.obj</ObjectFileName></ClCompile>
     <ClCompile Include="$(FFmpegSrc)libavcodec\aacpsdsp_float.c"><ObjectFileName>$(IntDir)libavcodec\aacpsdsp_float.obj</ObjectFileName></ClCompile>
     <ClCompile Include="$(FFmpegSrc)libavcodec\aacsbr.c"><ObjectFileName>$(IntDir)libavcodec\aacsbr.obj</ObjectFileName></ClCompile>
+    <ClCompile Include="$(FFmpegSrc)libavcodec\aacsbr_common.c"><ObjectFileName>$(IntDir)libavcodec\aacsbr_common.obj</ObjectFileName></ClCompile>
     <ClCompile Include="$(FFmpegSrc)libavcodec\aacsbr_fixed.c"><ObjectFileName>$(IntDir)libavcodec\aacsbr_fixed.obj</ObjectFileName></ClCompile>
     <ClCompile Include="$(FFmpegSrc)libavcodec\aactab.c"><ObjectFileName>$(IntDir)libavcodec\aactab.obj</ObjectFileName></ClCompile>
     <ClCompile Include="$(FFmpegSrc)libavcodec\aandcttab.c"><ObjectFileName>$(IntDir)libavcodec\aandcttab.obj</ObjectFileName></ClCompile>
